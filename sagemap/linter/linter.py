@@ -1,3 +1,4 @@
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .errors import (
@@ -14,7 +15,7 @@ from .errors import (
     MissingPlayerTypesError,
     MissingSpawnWaypointError,
     NonFlatPlotFlagError,
-    PlotFlagTooCloseToBoderError,
+    PlotFlagTooCloseToBorderError,
     RotatedPlotFlagError,
     SpawnWaypointForNonExistentPlayerError,
     StartWaypointForNonExistentPlayerError,
@@ -24,6 +25,30 @@ from .height_utils import get_flatness_percentage, is_flat_at_position
 
 if TYPE_CHECKING:
     from ..map import Map
+
+
+@dataclass
+class LintConfig:
+    """Configuration object for customising lint_map behaviour."""
+
+    run_validation: bool = True
+    run_flatness: bool = True
+    run_resources: bool = True
+    run_performance: bool = True
+
+    exclude_codes: list[str] = field(default_factory=list)
+
+    min_camera_max_height: int = 533
+
+    min_border_distance: int = 10
+    farm_flatness_check_radius: int = 30
+    farm_flatness_threshold: float = 0.67
+
+    required_trees_near_wirtschaft: int = 30
+    wirtschaft_tree_search_radius: int = 30
+
+    max_recommended_objects: int = 2000
+
 
 REQUIRED_PLAYERS = [
     "SkirmishMen",
@@ -47,7 +72,7 @@ FLATNESS_RADIUS = {
 }
 
 
-def lint_map_validation(map_obj: "Map") -> list[LintError]:
+def lint_map_validation(map_obj: "Map", config: LintConfig) -> list[LintError]:
     errors = []
 
     try:
@@ -104,7 +129,7 @@ def lint_map_validation(map_obj: "Map") -> list[LintError]:
             errors.append(LowExpansionPlotFlagCountInfo(expansion_plot_flag_count))
 
         camera_max_height = map_obj.world_info.properties.get("cameraMaxHeight", {}).get("value")
-        if camera_max_height is not None and camera_max_height < 533:
+        if camera_max_height is not None and camera_max_height < config.min_camera_max_height:
             errors.append(CameraMaxHeightTooLowError(camera_max_height))
 
         if not has_farm_templates:
@@ -142,14 +167,14 @@ def lint_map_validation(map_obj: "Map") -> list[LintError]:
     return errors
 
 
-def lint_map_flatness(map_obj: "Map") -> list[LintError]:
+def lint_map_flatness(map_obj: "Map", config: LintConfig) -> list[LintError]:
     errors = []
 
     height_map = map_obj.height_map_data
     border_width = height_map.border_width
     world_width = height_map.width - 2 * border_width
     world_height = height_map.height - 2 * border_width
-    min_border_distance = 10
+    min_border_distance = config.min_border_distance
 
     flags = [
         obj
@@ -169,38 +194,33 @@ def lint_map_flatness(map_obj: "Map") -> list[LintError]:
             or flag_x > world_width - min_border_distance
             or flag_y > world_height - min_border_distance
         ):
-            errors.append(PlotFlagTooCloseToBoderError(flag))
+            errors.append(PlotFlagTooCloseToBorderError(flag))
 
         if not is_flat_at_position(map_obj, flag_x, flag_y, radius):
             errors.append(NonFlatPlotFlagError(flag, radius))
 
     farm_templates = [obj for obj in map_obj.objects_list.object_list if obj.type_name == "FarmTemplate"]
-    farm_check_radius = 30
-    flatness_threshold = 0.67
 
     for farm in farm_templates:
         farm_x, farm_y, _ = farm.position
         farm_x = farm_x / 10.0
         farm_y = farm_y / 10.0
 
-        flat_percentage = get_flatness_percentage(map_obj, farm_x, farm_y, farm_check_radius)
+        flat_percentage = get_flatness_percentage(map_obj, farm_x, farm_y, config.farm_flatness_check_radius)
 
-        if flat_percentage < flatness_threshold:
+        if flat_percentage < config.farm_flatness_threshold:
             errors.append(UnevenFarmTemplateWarning(obj=farm, flat_percentage=flat_percentage * 100))
 
     return errors
 
 
-def lint_map_resources(map_obj: "Map") -> list[LintError]:
+def lint_map_resources(map_obj: "Map", config: LintConfig) -> list[LintError]:
     errors = []
 
     wirtschaft_flags = [
         obj for obj in map_obj.objects_list.object_list if obj.type_name.startswith("WirtschaftPlotFlag")
     ]
     tree_objects = [obj for obj in map_obj.objects_list.object_list if "tree" in obj.type_name.lower()]
-
-    required_trees = 30
-    search_radius = 30
 
     for flag in wirtschaft_flags:
         flag_x, flag_y, _ = flag.position
@@ -215,37 +235,43 @@ def lint_map_resources(map_obj: "Map") -> list[LintError]:
 
             distance = ((flag_x - tree_x) ** 2 + (flag_y - tree_y) ** 2) ** 0.5
 
-            if distance <= search_radius:
+            if distance <= config.wirtschaft_tree_search_radius:
                 tree_count += 1
 
-        if tree_count < required_trees:
+        if tree_count < config.required_trees_near_wirtschaft:
             errors.append(InsufficientTreesNearWirtschaftError(obj=flag, tree_count=tree_count))
 
     return errors
 
 
-def lint_map_performance(map_obj: "Map") -> list[LintError]:
+def lint_map_performance(map_obj: "Map", config: LintConfig) -> list[LintError]:
     errors = []
 
     object_count = len(map_obj.objects_list.object_list)
-    max_recommended_objects = 2000
 
-    if object_count > max_recommended_objects:
-        errors.append(ExcessiveObjectCountWarning(object_count=object_count, limit=max_recommended_objects))
+    if object_count > config.max_recommended_objects:
+        errors.append(ExcessiveObjectCountWarning(object_count=object_count, limit=config.max_recommended_objects))
 
     return errors
 
 
-def lint_map(map_obj: "Map", exclude_codes: list[str] | None = None) -> list[LintError]:
+def lint_map(map_obj: "Map", config: LintConfig | None = None) -> list[LintError]:
+    if config is None:
+        config = LintConfig()
+
     errors: list[LintError] = []
 
-    errors.extend(lint_map_validation(map_obj))
-    errors.extend(lint_map_flatness(map_obj))
-    errors.extend(lint_map_resources(map_obj))
-    errors.extend(lint_map_performance(map_obj))
+    if config.run_validation:
+        errors.extend(lint_map_validation(map_obj, config))
+    if config.run_flatness:
+        errors.extend(lint_map_flatness(map_obj, config))
+    if config.run_resources:
+        errors.extend(lint_map_resources(map_obj, config))
+    if config.run_performance:
+        errors.extend(lint_map_performance(map_obj, config))
 
-    if exclude_codes:
-        exclude_set = set(exclude_codes)
+    if config.exclude_codes:
+        exclude_set = set(config.exclude_codes)
         errors = [err for err in errors if err.code not in exclude_set]
 
     return errors

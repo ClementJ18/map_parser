@@ -125,7 +125,7 @@ class NonFlatPlotFlagError(LintError):
         )
 
 
-class PlotFlagTooCloseToBoderError(LintError):
+class PlotFlagTooCloseToBorderError(LintError):
     severity = Severity.ERROR
     message_template = (
         "{flag_type} at position {position} is too close to the world border (minimum distance: 10 units)."
