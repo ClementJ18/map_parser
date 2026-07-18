@@ -1,6 +1,6 @@
 # sagemap
 
-:warning: **`sagemap` is now part of the largey pySAGE monorepo and will continue receiving updates there**
+:warning: **`sagemap` is now part of the largey [pySAGE](https://github.com/ClementJ18/pySAGE) monorepo and will continue receiving updates there**
 
 A python library for reading BFME .map files. Can potentially work with the map files of other SAGE games but might need to be adjusted. This implementation is not complete.
 
